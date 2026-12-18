@@ -1,26 +1,22 @@
-
 import os
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, HTTPException
+from fastapi import FastAPI, Request
 from telegram import Update
 from telegram.ext import (
-    Application,
-    CommandHandler,
-    MessageHandler,
-    ContextTypes,
-    filters,
+    Application, CommandHandler, MessageHandler,
+    ContextTypes, filters
 )
-from openai import AsyncOpenAI
+from google import genai
 
 logging.basicConfig(level=logging.INFO)
 
 TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-OPENAI_KEY = os.environ["OPENAI_API_KEY"]
+GEMINI_KEY = os.environ["GEMINI_API_KEY"]
 BASE_URL = os.environ["RENDER_EXTERNAL_URL"]
 
-client = AsyncOpenAI(api_key=OPENAI_KEY)
+client = genai.Client(api_key=GEMINI_KEY)
 
 SYSTEM_PROMPT = """
 Ты Дед Мороз — свой кореш в компании друзей,
@@ -37,15 +33,11 @@ SYSTEM_PROMPT = """
 """
 
 async def ask_ai(text):
-    response = await client.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": text},
-        ],
-        max_tokens=350,
+    response = await client.aio.models.generate_content(
+        model="gemini-3.8-flash",
+        contents=SYSTEM_PROMPT + "\n\nСообщение участника: " + text
     )
-    return response.choices[0].message.content or "Борода зависла!"
+    return response.text or "Борода зависла!"
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
@@ -63,16 +55,24 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def moroz(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    answer = await ask_ai(
-        "Придумай весёлое сообщение, чтобы раскачать чат друзей перед Новым годом."
-    )
-    await update.message.reply_text(answer)
+    try:
+        answer = await ask_ai(
+            "Придумай весёлое сообщение, чтобы раскачать чат друзей перед Новым годом."
+        )
+        await update.message.reply_text(answer)
+    except Exception:
+        logging.exception("Ошибка Gemini")
+        await update.message.reply_text("Борода зависла. Попробуй ещё раз!")
 
 async def idea(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    answer = await ask_ai(
-        "Предложи одну оригинальную и весёлую идею для новогодней вечеринки друзей."
-    )
-    await update.message.reply_text(answer)
+    try:
+        answer = await ask_ai(
+            "Предложи одну оригинальную и весёлую идею для новогодней вечеринки друзей."
+        )
+        await update.message.reply_text(answer)
+    except Exception:
+        logging.exception("Ошибка Gemini")
+        await update.message.reply_text("Борода зависла. Попробуй ещё раз!")
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message
@@ -96,7 +96,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer = await ask_ai(message.text)
         await message.reply_text(answer)
     except Exception:
-        logging.exception("Ошибка ответа")
+        logging.exception("Ошибка Gemini")
         await message.reply_text("Что-то у меня борода зависла. Попробуй ещё раз!")
 
 telegram_app = Application.builder().token(TELEGRAM_TOKEN).build()
