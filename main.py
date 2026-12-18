@@ -33,11 +33,23 @@ SYSTEM_PROMPT = """
 """
 
 async def ask_ai(text):
-    response = await client.aio.models.generate_content(
-        model="gemini-3.8-flash",
-        contents=SYSTEM_PROMPT + "\n\nСообщение участника: " + text
-    )
-    return response.text or "Борода зависла!"
+    import asyncio
+
+    for attempt in range(3):
+        try:
+            response = await client.aio.models.generate_content(
+                model="gemini-3.8-flash",
+                contents=SYSTEM_PROMPT + "\n\nСообщение участника: " + text
+            )
+            return response.text or "Борода зависла!"
+
+        except Exception:
+            logging.exception("Ошибка Gemini")
+
+            if attempt < 2:
+                await asyncio.sleep(2 * (attempt + 1))
+            else:
+                raise
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
