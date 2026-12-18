@@ -1,6 +1,9 @@
 
 import os
 import logging
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request, HTTPException
 from telegram import Update
 from telegram.ext import (
     Application,
@@ -13,8 +16,9 @@ from openai import AsyncOpenAI
 
 logging.basicConfig(level=logging.INFO)
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-OPENAI_KEY = os.getenv("OPENAI_API_KEY")
+TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+OPENAI_KEY = os.environ["OPENAI_API_KEY"]
+BASE_URL = os.environ["RENDER_EXTERNAL_URL"]
 
 client = AsyncOpenAI(api_key=OPENAI_KEY)
 
@@ -41,7 +45,7 @@ async def ask_ai(text):
         ],
         max_tokens=350,
     )
-    return response.choices[0].message.content
+    return response.choices[0].message.content or "Борода зависла!"
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
@@ -52,7 +56,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Команды Деда Мороза:\n"
         "/start — знакомство\n"
         "/help — помощь\n"
         "/moroz — раскачать чат\n"
@@ -60,13 +63,15 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 async def moroz(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    prompt = "Придумай весёлое сообщение, чтобы раскачать чат друзей перед Новым годом."
-    answer = await ask_ai(prompt)
+    answer = await ask_ai(
+        "Придумай весёлое сообщение, чтобы раскачать чат друзей перед Новым годом."
+    )
     await update.message.reply_text(answer)
 
 async def idea(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    prompt = "Предложи одну оригинальную и весёлую идею для новогодней вечеринки друзей."
-    answer = await ask_ai(prompt)
+    answer = await ask_ai(
+        "Предложи одну оригинальную и весёлую идею для новогодней вечеринки друзей."
+    )
     await update.message.reply_text(answer)
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -74,10 +79,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not message or not message.text:
         return
 
-    bot_username = context.bot.username.lower()
+    username = (context.bot.username or "").lower()
     text = message.text.lower()
 
-    mentioned = f"@{bot_username}" in text
+    mentioned = username and f"@{username}" in text
     replied = (
         message.reply_to_message
         and message.reply_to_message.from_user
@@ -94,19 +99,37 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logging.exception("Ошибка ответа")
         await message.reply_text("Что-то у меня борода зависла. Попробуй ещё раз!")
 
-def main():
-    if not TELEGRAM_TOKEN or not OPENAI_KEY:
-        raise RuntimeError("Не заданы секретные переменные!")
+telegram_app = Application.builder().token(TELEGRAM_TOKEN).build()
 
-    app = Application.builder().token(TELEGRAM_TOKEN).build()
+telegram_app.add_handler(CommandHandler("start", start))
+telegram_app.add_handler(CommandHandler("help", help_command))
+telegram_app.add_handler(CommandHandler("moroz", moroz))
+telegram_app.add_handler(CommandHandler("idea", idea))
+telegram_app.add_handler(
+    MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message)
+)
 
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("help", help_command))
-    app.add_handler(CommandHandler("moroz", moroz))
-    app.add_handler(CommandHandler("idea", idea))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await telegram_app.initialize()
+    await telegram_app.start()
+    await telegram_app.bot.set_webhook(
+        url=f"{BASE_URL}/telegram/webhook"
+    )
+    yield
+    await telegram_app.bot.delete_webhook()
+    await telegram_app.stop()
+    await telegram_app.shutdown()
 
-    app.run_polling()
+app = FastAPI(lifespan=lifespan)
 
-if __name__ == "__main__":
-    main()
+@app.get("/")
+async def home():
+    return {"status": "Дед Мороз готов к работе 🎅"}
+
+@app.post("/telegram/webhook")
+async def telegram_webhook(request: Request):
+    data = await request.json()
+    update = Update.de_json(data, telegram_app.bot)
+    await telegram_app.process_update(update)
+    return {"ok": True}
