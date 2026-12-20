@@ -130,28 +130,39 @@ async def idea(update: Update, context: ContextTypes.DEFAULT_TYPE):
         logging.exception("Ошибка OpenRouter")
         await update.message.reply_text("Борода зависла. Попробуй ещё раз!")
 
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     message = update.message
+
     if not message or not message.text:
         return
 
-    username = (context.bot.username or "").lower()
-    text = message.text.lower()
+    # В личке отвечаем на любое текстовое сообщение
+    if message.chat.type == "private":
+        should_reply = True
 
-    mentioned = username and f"@{username}" in text
+    # В группе отвечаем только на обращение к боту
+    else:
+        username = (context.bot.username or "").lower()
+        text = message.text.lower()
 
-    replied = (
-        message.reply_to_message
-        and message.reply_to_message.from_user
-        and message.reply_to_message.from_user.id == context.bot.id
-    )
+        mentioned = username and f"@{username}" in text
 
-    if not mentioned and not replied:
+        replied = (
+            message.reply_to_message
+            and message.reply_to_message.from_user
+            and message.reply_to_message.from_user.id == context.bot.id
+        )
+
+        should_reply = mentioned or replied
+
+    if not should_reply:
         return
 
     try:
         answer = await ask_ai(message.text)
         await message.reply_text(answer)
+
     except Exception:
         logging.exception("Ошибка OpenRouter")
         await message.reply_text(
