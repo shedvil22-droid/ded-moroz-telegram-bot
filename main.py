@@ -1,22 +1,27 @@
+
 import os
 import logging
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
+from openai import AsyncOpenAI
 from telegram import Update
 from telegram.ext import (
     Application, CommandHandler, MessageHandler,
     ContextTypes, filters
 )
-from google import genai
 
 logging.basicConfig(level=logging.INFO)
 
 TELEGRAM_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
-GEMINI_KEY = os.environ["GEMINI_API_KEY"]
+OPENROUTER_KEY = os.environ["OPENROUTER_API_KEY"]
 BASE_URL = os.environ["RENDER_EXTERNAL_URL"]
 
-client = genai.Client(api_key=GEMINI_KEY)
+client = AsyncOpenAI(
+    api_key=OPENROUTER_KEY,
+    base_url="https://openrouter.ai/api/v1"
+)
 
 SYSTEM_PROMPT = """
 Ты Дед Мороз — свой кореш в компании друзей,
@@ -33,19 +38,20 @@ SYSTEM_PROMPT = """
 """
 
 async def ask_ai(text):
-    import asyncio
-
     for attempt in range(3):
         try:
-            response = await client.aio.models.generate_content(
-                model="gemini-3.8-flash",
-                contents=SYSTEM_PROMPT + "\n\nСообщение участника: " + text
+            response = await client.chat.completions.create(
+                model="openrouter/free",
+                messages=[
+                    {"role": "system", "content": SYSTEM_PROMPT},
+                    {"role": "user", "content": text}
+                ],
+                max_tokens=500
             )
-            return response.text or "Борода зависла!"
+            return response.choices[0].message.content or "Борода зависла!"
 
         except Exception:
-            logging.exception("Ошибка Gemini")
-
+            logging.exception("Ошибка OpenRouter")
             if attempt < 2:
                 await asyncio.sleep(2 * (attempt + 1))
             else:
@@ -73,7 +79,7 @@ async def moroz(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         await update.message.reply_text(answer)
     except Exception:
-        logging.exception("Ошибка Gemini")
+        logging.exception("Ошибка OpenRouter")
         await update.message.reply_text("Борода зависла. Попробуй ещё раз!")
 
 async def idea(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -83,7 +89,7 @@ async def idea(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         await update.message.reply_text(answer)
     except Exception:
-        logging.exception("Ошибка Gemini")
+        logging.exception("Ошибка OpenRouter")
         await update.message.reply_text("Борода зависла. Попробуй ещё раз!")
 
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -95,6 +101,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = message.text.lower()
 
     mentioned = username and f"@{username}" in text
+
     replied = (
         message.reply_to_message
         and message.reply_to_message.from_user
@@ -108,8 +115,10 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         answer = await ask_ai(message.text)
         await message.reply_text(answer)
     except Exception:
-        logging.exception("Ошибка Gemini")
-        await message.reply_text("Что-то у меня борода зависла. Попробуй ещё раз!")
+        logging.exception("Ошибка OpenRouter")
+        await message.reply_text(
+            "Что-то у меня борода зависла. Попробуй ещё раз!"
+        )
 
 telegram_app = Application.builder().token(TELEGRAM_TOKEN).build()
 
@@ -132,6 +141,7 @@ async def lifespan(app: FastAPI):
     await telegram_app.bot.delete_webhook()
     await telegram_app.stop()
     await telegram_app.shutdown()
+    await client.close()
 
 app = FastAPI(lifespan=lifespan)
 
